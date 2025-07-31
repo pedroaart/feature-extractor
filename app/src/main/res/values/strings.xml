@@ -1,0 +1,56 @@
+<resources>
+    <string name="app_name">User Tracker</string>
+
+    <!-- MainActivity -->
+    <string name="title_main">Location Tracker</string>
+    <string name="status_stopped">Status: Parado</string>
+    <string name="status_tracking">Status: Coletando localização...</string>
+    <string name="btn_start_tracking">Iniciar Coleta</string>
+    <string name="btn_stop_tracking">Parar Coleta</string>
+    <string name="btn_add_tag">Adicionar Tag</string>
+
+    <!-- UserSetupActivity -->
+    <string name="title_setup">Configuração Inicial</string>
+    <string name="setup_instruction">Por favor, preencha seus dados:</string>
+    <string name="hint_user_name">Nome completo</string>
+    <string name="hint_birth_date">Data de nascimento (DD/MM/AAAA)</string>
+    <string name="btn_save_continue">Salvar e Continuar</string>
+
+    <!-- MapActivity -->
+    <string name="title_map">Adicionar Tag</string>
+    <string name="btn_back">← Voltar</string>
+    <string name="map_instruction">Toque no mapa para selecionar um local e adicionar uma tag</string>
+
+    <!-- Dialog -->
+    <string name="dialog_title_add_tag">Adicionar Tag</string>
+    <string name="dialog_instruction">Digite o nome da tag:</string>
+    <string name="hint_tag_name">Ex: Casa, Trabalho, Escola...</string>
+    <string name="btn_cancel">Cancelar</string>
+    <string name="btn_save">Salvar</string>
+
+    <!-- Toast messages -->
+    <string name="toast_tracking_started">Coleta de localização iniciada</string>
+    <string name="toast_tracking_stopped">Coleta de localização parada</string>
+    <string name="toast_permission_granted">Permissão concedida!</string>
+    <string name="toast_permission_required">Permissão de localização necessária para o funcionamento do app</string>
+    <string name="toast_data_saved">Dados salvos com sucesso!</string>
+    <string name="toast_tag_saved">Tag salva com sucesso!</string>
+    <string name="toast_tag_error">Erro ao salvar tag. Tente novamente.</string>
+    <string name="toast_connection_error">Erro de conexão. Verifique sua internet.</string>
+    <string name="toast_fill_data">Por favor, preencha os dados para continuar</string>
+
+    <!-- Errors -->
+    <string name="error_name_required">Nome é obrigatório</string>
+    <string name="error_birth_date_required">Data de nascimento é obrigatória</string>
+    <string name="error_tag_required">Digite uma tag</string>
+
+    <!-- Notification -->
+    <string name="notification_title">Coletando localização</string>
+    <string name="notification_text">O app está coletando sua localização em segundo plano</string>
+    <string name="notification_channel_name">Location Service Channel</string>
+    <string name="notification_channel_description">Canal para notificações do serviço de localização</string>
+
+    <!-- Map -->
+    <string name="marker_selected_location">Local selecionado</string>
+
+</resources>
