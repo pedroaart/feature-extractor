@@ -286,4 +286,10 @@ class LocationService : Service() {
         val prefs = getSharedPreferences("tracking_prefs", MODE_PRIVATE)
         prefs.edit().putBoolean("is_tracking", false).apply()
     }
+
+    private fun saveUserIdLocally(userId: String) {
+        val sharedPref = getSharedPreferences("my_app_prefs", MODE_PRIVATE)
+        sharedPref.edit().putString("user_id", userId).apply()
+    }
+
 }

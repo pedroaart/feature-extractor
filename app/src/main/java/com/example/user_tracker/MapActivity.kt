@@ -359,4 +359,9 @@ class MapActivity : AppCompatActivity() {
         activityScope.cancel()
         myLocationOverlay.disableMyLocation()
     }
+
+    private fun saveUserIdLocally(userId: String) {
+        val sharedPref = getSharedPreferences("my_app_prefs", MODE_PRIVATE)
+        sharedPref.edit().putString("user_id", userId).apply()
+    }
 }

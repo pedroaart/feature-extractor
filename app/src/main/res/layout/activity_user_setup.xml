@@ -38,10 +38,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:hint="Data de nascimento (DD/MM/AAAA)"
-        android:inputType="date"
+        android:inputType="number"
+        android:maxLength="10"
         android:padding="16dp"
         android:layout_marginBottom="32dp"
-        android:background="@drawable/edittext_background" />
+        android:background="@drawable/edittext_background"
+        android:digits="0123456789/" />
 
     <Button
         android:id="@+id/btnSave"
@@ -51,6 +53,18 @@
         android:textSize="16sp"
         android:padding="16dp"
         android:background="@drawable/button_primary_background"
-        android:textColor="@android:color/white" />
+        android:textColor="@android:color/white"
+        android:layout_marginBottom="16dp" />
+
+    <Button
+        android:id="@+id/btnRetryPending"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Reenviar dados pendentes"
+        android:textSize="14sp"
+        android:padding="12dp"
+        android:background="@drawable/button_secondary_background"
+        android:textColor="@android:color/darker_gray"
+        android:visibility="gone" />
 
 </LinearLayout>
