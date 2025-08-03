@@ -11,7 +11,7 @@ data class LocationEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
 
-    val timestamp: String, // ISO 8601 format
+    val timestamp: String,
     val userId: String,
     val deviceId: String,
     val accuracy: Float,

@@ -29,8 +29,8 @@ class MapActivity : AppCompatActivity() {
 
     companion object {
         // TODO: Altere esta URL para sua API
-        private const val API_BASE_URL = "https://sua-api.com"
-        private const val TAG_ENDPOINT = "$API_BASE_URL/tag"
+        private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
+        private const val TAG_ENDPOINT = "$API_BASE_URL/user"
         private const val LOCATION_PERMISSION_REQUEST_CODE = 1001
     }
 

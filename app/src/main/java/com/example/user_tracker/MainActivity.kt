@@ -108,6 +108,12 @@ class MainActivity : AppCompatActivity() {
             permissionsNeeded.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
 
+        // Permissão de notificação (Android 13+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPermission(Manifest.permission.POST_NOTIFICATIONS)) {
+            permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         if (permissionsNeeded.isNotEmpty()) {
             // Mostrar explicação antes de pedir permissões
             showPermissionExplanationDialog {

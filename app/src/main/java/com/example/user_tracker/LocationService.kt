@@ -31,8 +31,9 @@ class LocationService : Service() {
         private const val FASTEST_UPDATE_INTERVAL = 1500L // 1.5 segundos
         private const val BATCH_SEND_INTERVAL = 10000L // 10 segundos
 
+        // URL correta da API
         private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
-        private const val LOCATION_ENDPOINT = "$API_BASE_URL/measurement"
+        private const val LOCATION_ENDPOINT = "$API_BASE_URL/locations"
     }
 
     private lateinit var fusedLocationClient: FusedLocationProviderClient

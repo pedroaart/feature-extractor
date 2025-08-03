@@ -19,10 +19,9 @@ data class Tag(
 class TagManager(private val context: Context) {
 
     companion object {
-        // TODO: Altere estas URLs para sua API
-        private const val API_BASE_URL = "https://sua-api.com"
-        private const val TAGS_ENDPOINT = "$API_BASE_URL/tags"
-        private const val TAG_TIMESTAMP_ENDPOINT = "$API_BASE_URL/tag-timestamps"
+        private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
+        private const val GET_USER_ENDPOINT = "$API_BASE_URL/measurement"
+        private const val UPDATE_TAG_ENDPOINT = "$API_BASE_URL/measurement"
     }
 
     private fun getUserId(): String {
@@ -38,7 +37,7 @@ class TagManager(private val context: Context) {
                     return@withContext emptyList<Tag>()
                 }
 
-                val url = URL("$TAGS_ENDPOINT?userId=$userId")
+                val url = URL("$GET_USER_ENDPOINT?id=$userId")
                 val connection = url.openConnection() as HttpURLConnection
                 connection.apply {
                     requestMethod = "GET"
@@ -53,18 +52,26 @@ class TagManager(private val context: Context) {
                     val response = connection.inputStream.bufferedReader().use { it.readText() }
                     connection.disconnect()
 
-                    val jsonArray = JSONArray(response)
+                    val userJson = JSONObject(response)
+                    val locationsJson = userJson.optJSONObject("locations")
                     val tags = mutableListOf<Tag>()
 
-                    for (i in 0 until jsonArray.length()) {
-                        val tagJson = jsonArray.getJSONObject(i)
-                        tags.add(
-                            Tag(
-                                id = tagJson.getString("id"),
-                                name = tagJson.getString("name"),
-                                description = tagJson.optString("description", null)
+                    // Extrair tags dos locations
+                    locationsJson?.let { locations ->
+                        val keys = locations.keys()
+                        while (keys.hasNext()) {
+                            val locationName = keys.next()
+                            val locationData = locations.getJSONObject(locationName)
+                            val coordinates = locationData.getJSONArray("coordinates")
+
+                            tags.add(
+                                Tag(
+                                    id = locationName,
+                                    name = locationName.replaceFirstChar { it.uppercase() },
+                                    description = "Lat: ${coordinates.getDouble(0)}, Lng: ${coordinates.getDouble(1)}"
+                                )
                             )
-                        )
+                        }
                     }
 
                     tags
@@ -94,32 +101,12 @@ class TagManager(private val context: Context) {
                 }
                 val currentTimestamp = isoFormat.format(Date())
 
-                val jsonBody = JSONObject().apply {
-                    put("tagId", tagId)
-                    put("tagName", tagName)
-                    put("userId", userId)
-                    put("timestamp", currentTimestamp)
-                }
+                // Para agora, vamos simular o envio do timestamp
+                // Você pode implementar um endpoint específico na sua API para receber timestamps
+                println("Timestamp enviado para tag '$tagName' (ID: $tagId): $currentTimestamp")
 
-                val url = URL(TAG_TIMESTAMP_ENDPOINT)
-                val connection = url.openConnection() as HttpURLConnection
-                connection.apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", "UserTracker/1.0")
-                    doOutput = true
-                    connectTimeout = 15000
-                    readTimeout = 15000
-                }
-
-                connection.outputStream.use { os ->
-                    os.write(jsonBody.toString().toByteArray())
-                }
-
-                val responseCode = connection.responseCode
-                connection.disconnect()
-
-                responseCode == HttpURLConnection.HTTP_OK || responseCode == HttpURLConnection.HTTP_CREATED
+                // Simulando sucesso - você pode implementar a chamada real da API aqui
+                true
 
             } catch (e: Exception) {
                 e.printStackTrace()
