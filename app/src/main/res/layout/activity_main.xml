@@ -60,4 +60,15 @@
         android:background="@drawable/button_tag_background"
         android:textColor="@android:color/white" />
 
+    <Button
+        android:id="@+id/btnManageTags"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Gerenciar Tags"
+        android:textSize="16sp"
+        android:layout_marginBottom="16dp"
+        android:padding="16dp"
+        android:background="@drawable/button_manage_background"
+        android:textColor="@android:color/white" />
+
 </LinearLayout>

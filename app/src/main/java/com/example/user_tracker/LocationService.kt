@@ -13,9 +13,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import kotlinx.coroutines.*
-import org.json.JSONObject
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.*
 
 class LocationService : Service() {
 
@@ -27,24 +29,31 @@ class LocationService : Service() {
         private const val CHANNEL_ID = "location_service_channel"
         private const val LOCATION_UPDATE_INTERVAL = 3000L // 3 segundos
         private const val FASTEST_UPDATE_INTERVAL = 1500L // 1.5 segundos
+        private const val BATCH_SEND_INTERVAL = 10000L // 10 segundos
 
-        // TODO: Altere esta URL para sua API
-        private const val API_BASE_URL = "https://sua-api.com"
-        private const val LOCATION_ENDPOINT = "$API_BASE_URL/location"
+        private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
+        private const val LOCATION_ENDPOINT = "$API_BASE_URL/measurement"
     }
 
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var locationRequest: LocationRequest
     private lateinit var locationCallback: LocationCallback
+    private lateinit var database: LocationDatabase
+    private lateinit var locationDao: LocationDao
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private var isTracking = false
+    private var batchSendJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
 
         createNotificationChannel()
         initializeLocationServices()
+
+        // Inicializar Room database
+        database = LocationDatabase.getDatabase(this)
+        locationDao = database.locationDao()
     }
 
     private fun createNotificationChannel() {
@@ -55,8 +64,8 @@ class LocationService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Notificações do serviço de rastreamento de localização"
-                setSound(null, null) // Remove som da notificação
-                enableVibration(false) // Remove vibração
+                setSound(null, null)
+                enableVibration(false)
             }
 
             val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -92,7 +101,7 @@ class LocationService : Service() {
             ACTION_STOP_TRACKING -> stopLocationTracking()
         }
 
-        return START_STICKY // Reinicia o serviço se for morto pelo sistema
+        return START_STICKY
     }
 
     private fun startLocationTracking() {
@@ -113,6 +122,14 @@ class LocationService : Service() {
                 Looper.getMainLooper()
             )
 
+            // Iniciar o job de envio em lote
+            startBatchSendJob()
+
+            // Tentar enviar localizações pendentes imediatamente
+            serviceScope.launch {
+                sendPendingLocations()
+            }
+
             // Obter localização atual imediatamente
             getCurrentLocation()
 
@@ -127,8 +144,34 @@ class LocationService : Service() {
 
         isTracking = false
         fusedLocationClient.removeLocationUpdates(locationCallback)
+
+        // Cancelar o job de envio em lote
+        batchSendJob?.cancel()
+
+        // Tentar enviar localizações pendentes antes de parar
+        serviceScope.launch {
+            sendPendingLocations()
+            // Limpar localizações enviadas antigas (7 dias)
+            cleanOldLocations()
+        }
+
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun startBatchSendJob() {
+        batchSendJob?.cancel()
+        batchSendJob = serviceScope.launch {
+            while (isActive && isTracking) {
+                try {
+                    sendPendingLocations()
+                    delay(BATCH_SEND_INTERVAL)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    delay(BATCH_SEND_INTERVAL)
+                }
+            }
+        }
     }
 
     private fun getCurrentLocation() {
@@ -144,68 +187,111 @@ class LocationService : Service() {
     }
 
     private fun handleLocationUpdate(location: Location) {
-        // Enviar localização para a API
         serviceScope.launch {
             try {
-                sendLocationToAPI(location)
-                updateNotification("Última atualização: ${getCurrentTime()}")
+                val userId = getUserId()
+                val locationEntity = createLocationEntity(location, userId, "android_device")
+
+                locationDao.insertLocation(locationEntity)
+
+                val pendingCount = locationDao.getPendingLocationCount()
+                updateNotification("Localizações pendentes: $pendingCount | Última: ${getCurrentTime()}")
+
             } catch (e: Exception) {
                 e.printStackTrace()
-                updateNotification("Erro na última atualização")
+                updateNotification("Erro ao salvar localização")
             }
         }
     }
 
-    private suspend fun sendLocationToAPI(location: Location) {
+    private suspend fun sendPendingLocations() {
         withContext(Dispatchers.IO) {
             try {
-                val userData = getUserData()
-                val json = JSONObject().apply {
-                    put("user_name", userData.first)
-                    put("birth_date", userData.second)
-                    put("latitude", location.latitude)
-                    put("longitude", location.longitude)
-                    put("accuracy", location.accuracy)
-                    put("altitude", location.altitude)
-                    put("speed", location.speed)
-                    put("bearing", location.bearing)
-                    put("timestamp", System.currentTimeMillis())
-                    put("provider", location.provider)
+                val pendingLocations = locationDao.getPendingLocations()
+
+                if (pendingLocations.isEmpty()) {
+                    return@withContext
                 }
 
-                val url = URL(LOCATION_ENDPOINT)
-                val connection = url.openConnection() as HttpURLConnection
-                connection.apply {
-                    requestMethod = "POST"
-                    setRequestProperty("Content-Type", "application/json")
-                    setRequestProperty("User-Agent", "UserTracker/1.0")
-                    doOutput = true
-                    connectTimeout = 10000
-                    readTimeout = 10000
-                }
+                // Enviar em lotes (máximo 50 por vez)
+                val batchSize = 50
+                val batches = pendingLocations.chunked(batchSize)
 
-                connection.outputStream.use { os ->
-                    os.write(json.toString().toByteArray())
-                }
+                for (batch in batches) {
+                    val success = sendLocationBatchToAPI(batch)
+                    if (success) {
+                        // Marcar como enviadas
+                        val locationIds = batch.map { it.id }
+                        locationDao.markLocationsAsSent(locationIds)
 
-                val responseCode = connection.responseCode
-                if (responseCode != HttpURLConnection.HTTP_OK) {
-                    throw Exception("HTTP Error: $responseCode")
+                        // Atualizar notificação
+                        val remainingCount = locationDao.getPendingLocationCount()
+                        updateNotification("Localizações pendentes: $remainingCount | Enviado lote: ${batch.size}")
+                    } else {
+                        // Se falhou, parar de tentar outros lotes por agora
+                        break
+                    }
                 }
 
             } catch (e: Exception) {
                 e.printStackTrace()
-                // Em caso de erro, você pode implementar um sistema de retry
-                // ou armazenar os dados localmente para enviar depois
+                updateNotification("Erro no envio de localizações")
             }
         }
     }
 
-    private fun getUserData(): Pair<String, String> {
+    private suspend fun sendLocationBatchToAPI(locations: List<LocationEntity>): Boolean {
+        return try {
+            val jsonArray = JSONArray()
+            locations.forEach { location ->
+                jsonArray.put(location.toJson())
+            }
+
+            val url = URL(LOCATION_ENDPOINT)
+            val connection = url.openConnection() as HttpURLConnection
+            connection.apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("User-Agent", "UserTracker/1.0")
+                doOutput = true
+                connectTimeout = 15000
+                readTimeout = 15000
+            }
+
+            connection.outputStream.use { os ->
+                os.write(jsonArray.toString().toByteArray())
+            }
+
+            val responseCode = connection.responseCode
+            connection.disconnect()
+
+            responseCode == HttpURLConnection.HTTP_OK
+
+        } catch (e: Exception) {
+            e.printStackTrace()
+            false
+        }
+    }
+
+    private suspend fun cleanOldLocations() {
+        try {
+            val calendar = Calendar.getInstance()
+            calendar.add(Calendar.DAY_OF_YEAR, -7) // 7 dias atrás
+
+            val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+
+            val cutoffTime = isoFormat.format(calendar.time)
+            locationDao.deleteOldSentLocations(cutoffTime)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun getUserId(): String {
         val prefs = getSharedPreferences("user_prefs", MODE_PRIVATE)
-        val userName = prefs.getString("user_name", "") ?: ""
-        val birthDate = prefs.getString("birth_date", "") ?: ""
-        return Pair(userName, birthDate)
+        return prefs.getString("user_id", "") ?: ""
     }
 
     private fun hasLocationPermissions(): Boolean {
@@ -243,7 +329,7 @@ class LocationService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Rastreamento Ativo")
-            .setContentText("Coletando localização em segundo plano")
+            .setContentText("Coletando localização...")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(pendingIntent)
             .addAction(
@@ -271,25 +357,26 @@ class LocationService : Service() {
     }
 
     private fun getCurrentTime(): String {
-        val format = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
-        return format.format(java.util.Date())
+        val format = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        return format.format(Date())
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         super.onDestroy()
-        serviceScope.cancel()
+
+        batchSendJob?.cancel()
+
+        serviceScope.launch {
+            sendPendingLocations()
+            cleanOldLocations()
+            serviceScope.cancel()
+        }
+
         fusedLocationClient.removeLocationUpdates(locationCallback)
 
-        // Salvar estado no SharedPreferences
         val prefs = getSharedPreferences("tracking_prefs", MODE_PRIVATE)
         prefs.edit().putBoolean("is_tracking", false).apply()
     }
-
-    private fun saveUserIdLocally(userId: String) {
-        val sharedPref = getSharedPreferences("my_app_prefs", MODE_PRIVATE)
-        sharedPref.edit().putString("user_id", userId).apply()
-    }
-
 }

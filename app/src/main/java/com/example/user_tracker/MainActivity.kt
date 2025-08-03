@@ -12,15 +12,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var btnStartTracking: Button
     private lateinit var btnStopTracking: Button
     private lateinit var btnAddTag: Button
+    private lateinit var btnManageTags: Button
     private lateinit var tvStatus: TextView
 
     private val requestMultiplePermissions = registerForActivityResult(
@@ -45,7 +43,6 @@ class MainActivity : AppCompatActivity() {
 
         // Verificar se é a primeira vez e pedir dados do usuário
         checkFirstTimeUser()
-        tryResendPendingUserData()
 
         initViews()
         setupClickListeners()
@@ -70,6 +67,7 @@ class MainActivity : AppCompatActivity() {
         btnStartTracking = findViewById(R.id.btnStartTracking)
         btnStopTracking = findViewById(R.id.btnStopTracking)
         btnAddTag = findViewById(R.id.btnAddTag)
+        btnManageTags = findViewById(R.id.btnManageTags)
         tvStatus = findViewById(R.id.tvStatus)
     }
 
@@ -92,6 +90,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 checkAndRequestPermissions()
             }
+        }
+
+        btnManageTags.setOnClickListener {
+            openTagManagementActivity()
         }
     }
 
@@ -255,6 +257,11 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
+    private fun openTagManagementActivity() {
+        val intent = Intent(this, TagManagementActivity::class.java)
+        startActivity(intent)
+    }
+
     private fun updateUI() {
         val prefs = getSharedPreferences("tracking_prefs", MODE_PRIVATE)
         val isTracking = prefs.getBoolean("is_tracking", false)
@@ -280,6 +287,7 @@ class MainActivity : AppCompatActivity() {
         } else true
 
         btnAddTag.isEnabled = hasBasic
+        btnManageTags.isEnabled = true // Sempre habilitado, não precisa de permissões especiais
 
         // Opcional: mostrar status das permissões no UI
         val statusText = when {
@@ -295,61 +303,4 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updateUI()
     }
-
-    private fun tryResendPendingUserData() {
-        val prefs = getSharedPreferences("user_prefs", MODE_PRIVATE)
-        val name = prefs.getString("pending_user_name", null)
-        val birth = prefs.getString("pending_birth_date", null)
-        val id = prefs.getString("pending_unique_id", null)
-
-        if (name != null && birth != null && id != null) {
-            CoroutineScope(Dispatchers.IO).launch {
-                val success = sendUserDataToAPI(name, birth, id)
-                if (success) {
-                    prefs.edit().apply {
-                        remove("pending_user_name")
-                        remove("pending_birth_date")
-                        remove("pending_unique_id")
-                        apply()
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun sendUserDataToAPI(name: String, birth: String, uniqueId: String): Boolean {
-        return try {
-            val url = java.net.URL("https://sua-api.com/users")
-            val connection = url.openConnection() as java.net.HttpURLConnection
-
-            connection.apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-                doOutput = true
-                connectTimeout = 10000
-                readTimeout = 10000
-            }
-
-            val json = org.json.JSONObject().apply {
-                put("nome", name)
-                put("data_nascimento", birth)
-                put("unique_id", uniqueId)
-            }
-
-            val output = java.io.OutputStreamWriter(connection.outputStream)
-            output.write(json.toString())
-            output.flush()
-            output.close()
-
-            val responseCode = connection.responseCode
-            connection.disconnect()
-
-            responseCode in 200..299
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
-    }
-
 }
