@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Bundle
+import android.util.Log
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
@@ -13,6 +14,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.*
 import kotlinx.coroutines.*
+import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.api.IMapController
 import org.osmdroid.config.Configuration
@@ -30,7 +32,7 @@ class MapActivity : AppCompatActivity() {
     companion object {
         // TODO: Altere esta URL para sua API
         private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
-        private const val TAG_ENDPOINT = "$API_BASE_URL/user"
+        private const val USER_ENDPOINT = "$API_BASE_URL/user"
         private const val LOCATION_PERMISSION_REQUEST_CODE = 1001
     }
 
@@ -257,7 +259,7 @@ class MapActivity : AppCompatActivity() {
                 val success = sendTagToAPI(tagName, geoPoint)
 
                 if (success) {
-                    Toast.makeText(this@MapActivity, "Tag salva com sucesso!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MapActivity, "Tag '$tagName' salva com sucesso!", Toast.LENGTH_SHORT).show()
 
                     // Atualizar marcador para mostrar que foi salvo
                     selectedMarker?.let { marker ->
@@ -276,10 +278,6 @@ class MapActivity : AppCompatActivity() {
 
                     // Limpar seleção
                     selectedGeoPoint = null
-
-                    // Voltar para tela principal após 2 segundos
-                    delay(2000)
-                    finish()
 
                 } else {
                     Toast.makeText(
@@ -303,20 +301,31 @@ class MapActivity : AppCompatActivity() {
     private suspend fun sendTagToAPI(tagName: String, geoPoint: GeoPoint): Boolean {
         return withContext(Dispatchers.IO) {
             try {
-                val userData = getUserData()
-                val json = JSONObject().apply {
-                    put("user_name", userData.first)
-                    put("birth_date", userData.second)
-                    put("tag_name", tagName)
-                    put("latitude", geoPoint.latitude)
-                    put("longitude", geoPoint.longitude)
-                    put("timestamp", System.currentTimeMillis())
+                val userId = getUserId()
+                if (userId.isEmpty()) {
+                    return@withContext false
                 }
 
-                val url = URL(TAG_ENDPOINT)
+                val json = JSONObject().apply {
+                    val locations = JSONObject()
+                    val locationData = JSONObject().apply {
+                        put("type", "Point")
+                        put("coordinates", JSONArray().apply {
+                            put(geoPoint.longitude)
+                            put(geoPoint.latitude)
+                        })
+                    }
+                    locations.put(tagName, locationData)
+                    put("locations", locations)
+                }
+
+                Log.d("UserId", userId)
+                Log.d("SendTagToAPI", "Sending JSON to API: ${json.toString(2)}")
+
+                val url = URL("$USER_ENDPOINT/$userId")
                 val connection = url.openConnection() as HttpURLConnection
                 connection.apply {
-                    requestMethod = "POST"
+                    requestMethod = "PUT"
                     setRequestProperty("Content-Type", "application/json")
                     doOutput = true
                     connectTimeout = 15000
@@ -328,13 +337,21 @@ class MapActivity : AppCompatActivity() {
                 }
 
                 val responseCode = connection.responseCode
+                Log.d("SendTagToAPI", "Response code: $responseCode")
+
                 responseCode == HttpURLConnection.HTTP_OK
 
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e("SendTagToAPI", "Error sending tag to API", e)
                 false
             }
         }
+    }
+
+
+    private fun getUserId(): String {
+        val prefs = getSharedPreferences("user_prefs", MODE_PRIVATE)
+        return prefs.getString("user_id", "") ?: ""
     }
 
     private fun getUserData(): Pair<String, String> {
