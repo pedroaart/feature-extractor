@@ -11,13 +11,13 @@ import kotlinx.coroutines.launch
 class TagManagementActivity : AppCompatActivity() {
 
     private lateinit var progressBar: ProgressBar
-    private lateinit var recyclerView: ListView
+    private lateinit var listViewTags: ListView
     private lateinit var tvEmptyState: TextView
     private lateinit var btnRefresh: Button
 
     private lateinit var tagManager: TagManager
-    private var tagsList = mutableListOf<Tag>()
-    private lateinit var adapter: TagAdapter
+    private var tagsList = mutableListOf<String>()
+    private lateinit var adapter: ArrayAdapter<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +33,7 @@ class TagManagementActivity : AppCompatActivity() {
 
     private fun initViews() {
         progressBar = findViewById(R.id.progressBar)
-        recyclerView = findViewById(R.id.listViewTags)
+        listViewTags = findViewById(R.id.listViewTags)
         tvEmptyState = findViewById(R.id.tvEmptyState)
         btnRefresh = findViewById(R.id.btnRefresh)
 
@@ -43,16 +43,19 @@ class TagManagementActivity : AppCompatActivity() {
 
         // Configurar ActionBar
         supportActionBar?.apply {
-            title = "Gerenciar Tags"
+            title = "Selecionar Tag"
             setDisplayHomeAsUpEnabled(true)
         }
     }
 
     private fun setupAdapter() {
-        adapter = TagAdapter(this, tagsList) { tag ->
-            showConfirmationDialog(tag)
+        adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, tagsList)
+        listViewTags.adapter = adapter
+
+        listViewTags.setOnItemClickListener { _, _, position, _ ->
+            val selectedTag = tagsList[position]
+            showConfirmationDialog(selectedTag)
         }
-        recyclerView.adapter = adapter
     }
 
     private fun loadTags() {
@@ -79,31 +82,31 @@ class TagManagementActivity : AppCompatActivity() {
         }
     }
 
-    private fun showConfirmationDialog(tag: Tag) {
+    private fun showConfirmationDialog(tagName: String) {
         AlertDialog.Builder(this)
             .setTitle("Confirmar Tag")
-            .setMessage("Enviar timestamp para a tag \"${tag.name}\"?\n\nIsso registrará o horário atual para esta tag.")
-            .setPositiveButton("Enviar") { _, _ ->
-                sendTagTimestamp(tag)
+            .setMessage("Criar measurement para a tag \"$tagName\"?\n\nIsso registrará sua localização atual com timestamp.")
+            .setPositiveButton("Confirmar") { _, _ ->
+                createMeasurement(tagName)
             }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
-    private fun sendTagTimestamp(tag: Tag) {
+    private fun createMeasurement(tagName: String) {
         showLoading(true)
 
         lifecycleScope.launch {
             try {
-                val success = tagManager.sendTagTimestamp(tag.id, tag.name)
+                val success = tagManager.createManualMeasurement(tagName)
 
                 if (success) {
                     Toast.makeText(this@TagManagementActivity,
-                        "Timestamp enviado com sucesso para \"${tag.name}\"!",
+                        "Measurement criada com sucesso para \"$tagName\"!",
                         Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this@TagManagementActivity,
-                        "Erro ao enviar timestamp. Tente novamente.",
+                        "Erro ao criar measurement. Tente novamente.",
                         Toast.LENGTH_LONG).show()
                 }
 
@@ -120,54 +123,23 @@ class TagManagementActivity : AppCompatActivity() {
 
     private fun showLoading(show: Boolean) {
         progressBar.visibility = if (show) View.VISIBLE else View.GONE
-        recyclerView.visibility = if (show) View.GONE else View.VISIBLE
+        listViewTags.visibility = if (show) View.GONE else View.VISIBLE
         btnRefresh.isEnabled = !show
     }
 
     private fun updateEmptyState() {
         if (tagsList.isEmpty()) {
             tvEmptyState.visibility = View.VISIBLE
-            recyclerView.visibility = View.GONE
+            tvEmptyState.text = "Nenhuma tag encontrada.\nAdicione tags no mapa primeiro."
+            listViewTags.visibility = View.GONE
         } else {
             tvEmptyState.visibility = View.GONE
-            recyclerView.visibility = View.VISIBLE
+            listViewTags.visibility = View.VISIBLE
         }
     }
 
     override fun onSupportNavigateUp(): Boolean {
         onBackPressed()
         return true
-    }
-}
-
-class TagAdapter(
-    private val context: TagManagementActivity,
-    private val tags: List<Tag>,
-    private val onTagClick: (Tag) -> Unit
-) : BaseAdapter() {
-
-    override fun getCount(): Int = tags.size
-
-    override fun getItem(position: Int): Any = tags[position]
-
-    override fun getItemId(position: Int): Long = position.toLong()
-
-    override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup?): View {
-        val view = convertView ?: android.view.LayoutInflater.from(context)
-            .inflate(android.R.layout.simple_list_item_2, parent, false)
-
-        val tag = tags[position]
-
-        val title = view.findViewById<TextView>(android.R.id.text1)
-        val subtitle = view.findViewById<TextView>(android.R.id.text2)
-
-        title.text = tag.name
-        subtitle.text = tag.description ?: "Clique para enviar timestamp"
-
-        view.setOnClickListener {
-            onTagClick(tag)
-        }
-
-        return view
     }
 }

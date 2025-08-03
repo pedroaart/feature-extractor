@@ -18,7 +18,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnStartTracking: Button
     private lateinit var btnStopTracking: Button
     private lateinit var btnAddTag: Button
-    private lateinit var btnManageTags: Button
+    private lateinit var btnSelectTag: Button
     private lateinit var tvStatus: TextView
 
     private val requestMultiplePermissions = registerForActivityResult(
@@ -67,7 +67,7 @@ class MainActivity : AppCompatActivity() {
         btnStartTracking = findViewById(R.id.btnStartTracking)
         btnStopTracking = findViewById(R.id.btnStopTracking)
         btnAddTag = findViewById(R.id.btnAddTag)
-        btnManageTags = findViewById(R.id.btnManageTags)
+        btnSelectTag = findViewById(R.id.btnManageTags)
         tvStatus = findViewById(R.id.tvStatus)
     }
 
@@ -92,8 +92,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        btnManageTags.setOnClickListener {
-            openTagManagementActivity()
+        btnSelectTag.setOnClickListener {
+            if (hasBasicLocationPermissions()) {
+                openTagManagementActivity()
+            } else {
+                checkAndRequestPermissions()
+            }
         }
     }
 
@@ -132,6 +136,7 @@ class MainActivity : AppCompatActivity() {
             .setMessage("Este app precisa de acesso à sua localização para:\n\n" +
                     "• Rastrear sua localização quando solicitado\n" +
                     "• Permitir adicionar tags em locais específicos\n" +
+                    "• Criar measurements manuais com sua localização\n" +
                     "• Funcionar mesmo quando o app está em segundo plano\n\n" +
                     "Suas informações de localização são usadas apenas para as funcionalidades do app.")
             .setPositiveButton("Continuar") { _, _ -> onAccept() }
@@ -282,20 +287,20 @@ class MainActivity : AppCompatActivity() {
             btnStopTracking.isEnabled = false
         }
 
-        // Atualizar status das permissões
+        // Atualizar status dos outros botões
         updatePermissionStatus()
     }
 
     private fun updatePermissionStatus() {
         val hasBasic = hasBasicLocationPermissions()
+
+        btnAddTag.isEnabled = hasBasic
+        btnSelectTag.isEnabled = hasBasic // Precisa de localização para criar measurements
+
         val hasBackground = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         } else true
 
-        btnAddTag.isEnabled = hasBasic
-        btnManageTags.isEnabled = true // Sempre habilitado, não precisa de permissões especiais
-
-        // Opcional: mostrar status das permissões no UI
         val statusText = when {
             hasBasic && hasBackground -> "Todas as permissões concedidas"
             hasBasic -> "Permissões básicas OK (background pendente)"
