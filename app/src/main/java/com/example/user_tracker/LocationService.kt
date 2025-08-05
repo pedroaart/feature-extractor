@@ -31,26 +31,17 @@ class LocationService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "location_service_channel"
 
-        // Intervalos adaptativos baseados no movimento
-        private const val INTERVAL_STOPPED = 30000L // 30 segundos parado (para detectar paradas)
-        private const val INTERVAL_WALKING = 15000L // 15 segundos a pé
-        private const val INTERVAL_VEHICLE = 5000L // 5 segundos em veículo
-        private const val FASTEST_INTERVAL = 3000L // 3 segundos para mudanças rápidas
+        // Configuração simples - intervalo fixo
+        private const val LOCATION_INTERVAL = 10000L // 10 segundos
+        private const val FASTEST_INTERVAL = 5000L // 5 segundos
 
         private const val BATCH_SEND_INTERVAL = 120000L // 2 minutos
         private const val API_BASE_URL = "http://ec2-18-221-205-174.us-east-2.compute.amazonaws.com:8080"
         private const val LOCATION_ENDPOINT = "$API_BASE_URL/measurement"
 
-        // Thresholds para detectar tipo de movimento
-        private const val SPEED_STOPPED = 1f // <1 m/s = parado/trânsito
-        private const val SPEED_WALKING = 4f // <4 m/s = a pé
-        private const val SPEED_VEHICLE = 4f // >=4 m/s = veículo
-
-        // Filtros adaptativos
-        private const val MAX_ACCURACY = 100f
-        private const val ACCURACY_DIFF_THRESHOLD = 50f
-        private const val MIN_DISTANCE_STOPPED = 10f // Mais sensível para detectar paradas
-        private const val MIN_DISTANCE_MOVING = 5f // Sensível em movimento
+        // Filtros básicos apenas
+        private const val MAX_ACCURACY = 100f // Rejeitar se acurácia > 100m
+        private const val MAX_ACCURACY_JUMP = 200f // Máximo salto de acurácia permitido
 
         private const val MAX_PENDING_LOCATIONS = 500
         private const val CLEANUP_DAYS = 2
@@ -68,12 +59,8 @@ class LocationService : Service() {
     private var isTracking = false
     private var batchSendJob: Job? = null
     private var cleanupJob: Job? = null
-    private var lastAccuracy: Float? = null
-    private var lastLocation: Location? = null
-    private var currentInterval = INTERVAL_WALKING // Começa com intervalo médio
-    private var movementType = "WALKING" // STOPPED, WALKING, VEHICLE
-    private var consecutiveStoppedCount = 0 // Contador para confirmar parada
-    private val MIN_STOPPED_CONFIRMATIONS = 2 // Mínimo de confirmações para considerar parado
+    private var lastLocationTime = 0L
+    private var lastBatchSendTime = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -120,13 +107,13 @@ class LocationService : Service() {
     private fun initializeLocationServices() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
 
-        // Configuração adaptativa - começa com intervalo médio
+        // Configuração simples e fixa
         locationRequest = LocationRequest.Builder(
             Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-            currentInterval
+            LOCATION_INTERVAL
         ).apply {
             setMinUpdateIntervalMillis(FASTEST_INTERVAL)
-            setMaxUpdateDelayMillis(currentInterval * 2)
+            setMaxUpdateDelayMillis(LOCATION_INTERVAL * 2)
             setWaitForAccurateLocation(false)
         }.build()
 
@@ -135,131 +122,33 @@ class LocationService : Service() {
                 super.onLocationResult(locationResult)
 
                 locationResult.lastLocation?.let { location ->
+                    Log.d("LocationService", "📍 New location: " +
+                            "Lat=${String.format("%.6f", location.latitude)}, " +
+                            "Lng=${String.format("%.6f", location.longitude)}, " +
+                            "Acc=${location.accuracy}m, " +
+                            "Time=${Date(location.time)}"
+                    )
+
                     if (isLocationValid(location)) {
-                        detectMovementAndAdjustInterval(location)
+                        Log.d("LocationService", "✅ Location accepted")
+                        lastLocationTime = System.currentTimeMillis()
                         handleLocationUpdate(location)
-                        lastAccuracy = location.accuracy
-                        lastLocation = location
                     } else {
-                        Log.d("LocationService", "Location rejected - Acc: ${location.accuracy}m, Type: $movementType")
+                        Log.d("LocationService", "❌ Location rejected - Acc: ${location.accuracy}m")
                     }
                 }
             }
         }
     }
 
-    private fun detectMovementAndAdjustInterval(location: Location) {
-        val speed = if (location.hasSpeed()) location.speed else calculateSpeed(location)
-
-        // Detectar tipo de movimento baseado na velocidade
-        val detectedMovement = when {
-            speed < SPEED_STOPPED -> "STOPPED"
-            speed < SPEED_WALKING -> "WALKING"
-            else -> "VEHICLE"
-        }
-
-        // Lógica para confirmar paradas (evita oscilações)
-        val newMovementType = when {
-            detectedMovement == "STOPPED" -> {
-                consecutiveStoppedCount++
-                if (consecutiveStoppedCount >= MIN_STOPPED_CONFIRMATIONS || movementType == "STOPPED") {
-                    "STOPPED"
-                } else {
-                    movementType // Mantém estado anterior até confirmar
-                }
-            }
-            else -> {
-                consecutiveStoppedCount = 0 // Reset contador
-                detectedMovement
-            }
-        }
-
-        val newInterval = when (newMovementType) {
-            "STOPPED" -> INTERVAL_STOPPED   // 30 segundos - frequente para detectar paradas
-            "WALKING" -> INTERVAL_WALKING   // 15 segundos
-            "VEHICLE" -> INTERVAL_VEHICLE   // 5 segundos
-            else -> INTERVAL_WALKING
-        }
-
-        // Só atualiza se mudou significativamente
-        if (newMovementType != movementType || kotlin.math.abs(newInterval - currentInterval) > 5000) {
-            val previousType = movementType
-            movementType = newMovementType
-            currentInterval = newInterval
-            updateLocationRequest()
-
-            // Log mais detalhado para detectar paradas
-            Log.d("LocationService",
-                "Movement change: $previousType → $movementType | " +
-                        "Speed: ${String.format("%.2f", speed)}m/s | " +
-                        "Interval: ${currentInterval/1000}s | " +
-                        "Stopped confirmations: $consecutiveStoppedCount"
-            )
-        }
-    }
-
-    private fun calculateSpeed(location: Location): Float {
-        lastLocation?.let { lastLoc ->
-            val distance = location.distanceTo(lastLoc)
-            val timeDiff = (location.time - lastLoc.time) / 1000f
-            return if (timeDiff > 0) distance / timeDiff else 0f
-        }
-        return 0f
-    }
-
-    private fun updateLocationRequest() {
-        try {
-            fusedLocationClient.removeLocationUpdates(locationCallback)
-
-            locationRequest = LocationRequest.Builder(
-                Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                currentInterval
-            ).apply {
-                setMinUpdateIntervalMillis(FASTEST_INTERVAL)
-                setMaxUpdateDelayMillis(currentInterval * 2)
-                setWaitForAccurateLocation(false)
-            }.build()
-
-            if (hasLocationPermissions()) {
-                fusedLocationClient.requestLocationUpdates(
-                    locationRequest,
-                    locationCallback,
-                    Looper.getMainLooper()
-                )
-            }
-        } catch (e: SecurityException) {
-            Log.e("LocationService", "Error updating location request", e)
-        }
-    }
-
     private fun isLocationValid(location: Location): Boolean {
-        // Verificar acurácia
+        // Filtro único: apenas acurácia
         if (location.accuracy > MAX_ACCURACY) {
+            Log.d("LocationService", "❌ REJECTED: Poor accuracy (${location.accuracy}m > ${MAX_ACCURACY}m)")
             return false
         }
 
-        // Verificar diferença de acurácia
-        lastAccuracy?.let { lastAcc ->
-            val accuracyDiff = abs(location.accuracy - lastAcc)
-            if (accuracyDiff > ACCURACY_DIFF_THRESHOLD) {
-                return false
-            }
-        }
-
-        // Filtro de distância adaptativo baseado no movimento
-        lastLocation?.let { lastLoc ->
-            val distance = location.distanceTo(lastLoc)
-            val minDistance = if (movementType == "STOPPED") MIN_DISTANCE_STOPPED else MIN_DISTANCE_MOVING
-            if (distance < minDistance) {
-                return false
-            }
-        }
-
         return true
-    }
-
-    private fun getDistanceFromLast(location: Location): Float {
-        return lastLocation?.distanceTo(location) ?: 0f
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -268,7 +157,7 @@ class LocationService : Service() {
             ACTION_STOP_TRACKING -> stopLocationTracking()
         }
 
-        return START_STICKY // Reiniciar se morto pelo sistema
+        return START_STICKY
     }
 
     private fun startLocationTracking() {
@@ -282,9 +171,8 @@ class LocationService : Service() {
         try {
             isTracking = true
 
-            // Adquirir wake lock para manter o serviço ativo
             if (!wakeLock.isHeld) {
-                wakeLock.acquire(10*60*1000L /*10 minutes*/)
+                wakeLock.acquire(10*60*1000L)
             }
 
             startForeground(NOTIFICATION_ID, createNotification())
@@ -295,7 +183,6 @@ class LocationService : Service() {
                 Looper.getMainLooper()
             )
 
-            // Iniciar jobs
             startBatchSendJob()
             startCleanupJob()
 
@@ -318,16 +205,14 @@ class LocationService : Service() {
         isTracking = false
         fusedLocationClient.removeLocationUpdates(locationCallback)
 
-        // Cancelar jobs
         batchSendJob?.cancel()
         cleanupJob?.cancel()
 
-        // Liberar wake lock
         if (wakeLock.isHeld) {
             wakeLock.release()
         }
 
-        // Tentar enviar pendentes antes de parar
+        // Enviar pendentes antes de parar
         serviceScope.launch {
             sendPendingLocations()
             cleanupOldData()
@@ -340,12 +225,16 @@ class LocationService : Service() {
     private fun startBatchSendJob() {
         batchSendJob?.cancel()
         batchSendJob = serviceScope.launch {
+            Log.d("LocationService", "🚀 Batch send job started")
             while (isActive && isTracking) {
                 try {
+                    Log.d("LocationService", "⏰ Sending batch...")
+                    lastBatchSendTime = System.currentTimeMillis()
                     sendPendingLocations()
+                    Log.d("LocationService", "✅ Batch sent, waiting ${BATCH_SEND_INTERVAL/1000}s")
                     delay(BATCH_SEND_INTERVAL)
                 } catch (e: Exception) {
-                    Log.e("LocationService", "Error in batch send job", e)
+                    Log.e("LocationService", "❌ Error in batch send", e)
                     delay(BATCH_SEND_INTERVAL)
                 }
             }
@@ -360,7 +249,7 @@ class LocationService : Service() {
                     cleanupOldData()
                     delay(3600000L) // Limpar a cada hora
                 } catch (e: Exception) {
-                    Log.e("LocationService", "Error in cleanup job", e)
+                    Log.e("LocationService", "Error in cleanup", e)
                     delay(3600000L)
                 }
             }
@@ -374,10 +263,7 @@ class LocationService : Service() {
             fusedLocationClient.lastLocation.addOnSuccessListener { location ->
                 location?.let {
                     if (isLocationValid(it)) {
-                        detectMovementAndAdjustInterval(it)
                         handleLocationUpdate(it)
-                        lastAccuracy = it.accuracy
-                        lastLocation = it
                     }
                 }
             }
@@ -391,7 +277,7 @@ class LocationService : Service() {
             try {
                 val userId = getUserId()
                 if (userId.isEmpty()) {
-                    Log.w("LocationService", "User ID not found")
+                    Log.w("LocationService", "⚠️ User ID not found")
                     return@launch
                 }
 
@@ -401,25 +287,34 @@ class LocationService : Service() {
                 val pendingCount = locationDao.getPendingLocationCount()
                 val totalCount = locationDao.getTotalLocationCount()
 
-                updateNotification("$movementType | Coletadas: $totalCount | Pendentes: $pendingCount | Acc: ${location.accuracy.toInt()}m | ${String.format("%.1f", calculateSpeed(location))}m/s")
+                Log.d("LocationService", "💾 Location saved - Total: $totalCount, Pending: $pendingCount")
 
-                // Verificar se não estamos acumulando muitas localizações pendentes
+                updateNotification("Coletadas: $totalCount | Pendentes: $pendingCount | Acc: ${location.accuracy.toInt()}m")
+
+                // Forçar envio se muitas pendentes
                 if (pendingCount > MAX_PENDING_LOCATIONS) {
-                    Log.w("LocationService", "Too many pending locations, forcing send")
+                    Log.w("LocationService", "⚠️ Too many pending ($pendingCount), forcing send")
                     sendPendingLocations()
                 }
 
             } catch (e: Exception) {
-                Log.e("LocationService", "Error handling location update", e)
-                updateNotification("Erro ao salvar localização")
+                Log.e("LocationService", "💥 Error handling location", e)
             }
         }
     }
 
     private fun createLocationEntity(location: Location, userId: String): LocationEntity {
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
+        // Usar horário local mas no formato ISO 8601 correto
+        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.getDefault()).apply {
+            timeZone = TimeZone.getDefault() // Usa o fuso horário do dispositivo
         }
+
+        // Usar o timestamp real do GPS, não o sistema
+        val locationTime = if (location.time > 0) location.time else System.currentTimeMillis()
+
+        val formattedTime = isoFormat.format(Date(locationTime))
+
+        Log.d("LocationService", "📅 Local time with timezone: ${formattedTime}")
 
         return LocationEntity(
             id = 0,
@@ -427,7 +322,7 @@ class LocationService : Service() {
             latitude = location.latitude,
             longitude = location.longitude,
             accuracy = location.accuracy,
-            timestamp = isoFormat.format(Date(location.time)),
+            timestamp = formattedTime,
             sent = false
         )
     }
@@ -438,41 +333,42 @@ class LocationService : Service() {
                 val pendingLocations = locationDao.getPendingLocations()
 
                 if (pendingLocations.isEmpty()) {
+                    Log.d("LocationService", "📭 No pending locations")
                     return@withContext
                 }
 
-                Log.d("LocationService", "Sending ${pendingLocations.size} pending locations")
+                Log.d("LocationService", "📤 Sending ${pendingLocations.size} locations")
 
-                // Enviar em lotes menores para economizar memória
-                val batchSize = 20
+                // Enviar em lotes de 50
+                val batchSize = 50
                 val batches = pendingLocations.chunked(batchSize)
                 var totalSent = 0
 
-                for (batch in batches) {
+                for ((batchIndex, batch) in batches.withIndex()) {
+                    Log.d("LocationService", "📦 Sending batch ${batchIndex + 1}/${batches.size}")
+
                     val success = sendLocationBatchToAPI(batch)
                     if (success) {
                         val locationIds = batch.map { it.id }
                         locationDao.markLocationsAsSent(locationIds)
                         totalSent += batch.size
-
-                        Log.d("LocationService", "Sent batch of ${batch.size}, total: $totalSent")
+                        Log.d("LocationService", "✅ Batch sent - Total: $totalSent")
                     } else {
-                        Log.w("LocationService", "Failed to send batch, stopping")
+                        Log.w("LocationService", "❌ Batch failed, stopping")
                         break
                     }
 
-                    // Pequena pausa entre lotes
-                    delay(1000)
+                    delay(1000) // Pausa entre lotes
                 }
 
                 if (totalSent > 0) {
                     val remainingCount = locationDao.getPendingLocationCount()
-                    updateNotification("Enviadas: $totalSent | Pendentes: $remainingCount")
+                    Log.d("LocationService", "📊 Sent: $totalSent, Remaining: $remainingCount")
+                    updateNotification("✅ Enviadas: $totalSent | Pendentes: $remainingCount")
                 }
 
             } catch (e: Exception) {
-                Log.e("LocationService", "Error sending pending locations", e)
-                updateNotification("Erro no envio")
+                Log.e("LocationService", "💥 Error sending locations", e)
             }
         }
     }
@@ -491,7 +387,7 @@ class LocationService : Service() {
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("User-Agent", "UserTracker/1.0")
                 doOutput = true
-                connectTimeout = 30000 // Aumentar timeout para redes lentas
+                connectTimeout = 30000
                 readTimeout = 30000
             }
 
@@ -500,14 +396,13 @@ class LocationService : Service() {
             }
 
             val responseCode = connection.responseCode
-            Log.d("LocationService", "API Response: $responseCode")
+            Log.d("LocationService", "📨 API Response: $responseCode")
 
             connection.disconnect()
-
             responseCode == HttpURLConnection.HTTP_OK
 
         } catch (e: Exception) {
-            Log.e("LocationService", "Error sending to API", e)
+            Log.e("LocationService", "💥 API Error", e)
             false
         }
     }
@@ -525,10 +420,10 @@ class LocationService : Service() {
             val deletedCount = locationDao.deleteOldSentLocations(cutoffTime)
 
             if (deletedCount > 0) {
-                Log.d("LocationService", "Cleaned up $deletedCount old locations")
+                Log.d("LocationService", "🗑️ Cleaned $deletedCount old locations")
             }
         } catch (e: Exception) {
-            Log.e("LocationService", "Error cleaning up old data", e)
+            Log.e("LocationService", "Error cleaning data", e)
         }
     }
 
@@ -571,8 +466,8 @@ class LocationService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Coleta de Localização Ativa")
-            .setContentText("Coletando dados para pesquisa...")
+            .setContentTitle("Coleta de Localização")
+            .setContentText("Coletando dados...")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(pendingIntent)
             .addAction(
