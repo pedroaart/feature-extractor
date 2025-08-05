@@ -32,8 +32,8 @@ class LocationService : Service() {
         private const val CHANNEL_ID = "location_service_channel"
 
         // Intervalos adaptativos baseados no movimento
-        private const val INTERVAL_STOPPED = 30000L // 30 segundos parados parado
-        private const val INTERVAL_WALKING = 10000L // 10 segundos a pé
+        private const val INTERVAL_STOPPED = 30000L // 30 segundos parado (para detectar paradas)
+        private const val INTERVAL_WALKING = 15000L // 15 segundos a pé
         private const val INTERVAL_VEHICLE = 5000L // 5 segundos em veículo
         private const val FASTEST_INTERVAL = 3000L // 3 segundos para mudanças rápidas
 
@@ -49,8 +49,8 @@ class LocationService : Service() {
         // Filtros adaptativos
         private const val MAX_ACCURACY = 100f
         private const val ACCURACY_DIFF_THRESHOLD = 50f
-        private const val MIN_DISTANCE_STOPPED = 20f // Mais tolerante parado
-        private const val MIN_DISTANCE_MOVING = 5f // Mais sensível em movimento
+        private const val MIN_DISTANCE_STOPPED = 10f // Mais sensível para detectar paradas
+        private const val MIN_DISTANCE_MOVING = 5f // Sensível em movimento
 
         private const val MAX_PENDING_LOCATIONS = 500
         private const val CLEANUP_DAYS = 2
@@ -72,6 +72,8 @@ class LocationService : Service() {
     private var lastLocation: Location? = null
     private var currentInterval = INTERVAL_WALKING // Começa com intervalo médio
     private var movementType = "WALKING" // STOPPED, WALKING, VEHICLE
+    private var consecutiveStoppedCount = 0 // Contador para confirmar parada
+    private val MIN_STOPPED_CONFIRMATIONS = 2 // Mínimo de confirmações para considerar parado
 
     override fun onCreate() {
         super.onCreate()
@@ -148,25 +150,51 @@ class LocationService : Service() {
 
     private fun detectMovementAndAdjustInterval(location: Location) {
         val speed = if (location.hasSpeed()) location.speed else calculateSpeed(location)
-        val newMovementType = when {
+
+        // Detectar tipo de movimento baseado na velocidade
+        val detectedMovement = when {
             speed < SPEED_STOPPED -> "STOPPED"
             speed < SPEED_WALKING -> "WALKING"
             else -> "VEHICLE"
         }
 
+        // Lógica para confirmar paradas (evita oscilações)
+        val newMovementType = when {
+            detectedMovement == "STOPPED" -> {
+                consecutiveStoppedCount++
+                if (consecutiveStoppedCount >= MIN_STOPPED_CONFIRMATIONS || movementType == "STOPPED") {
+                    "STOPPED"
+                } else {
+                    movementType // Mantém estado anterior até confirmar
+                }
+            }
+            else -> {
+                consecutiveStoppedCount = 0 // Reset contador
+                detectedMovement
+            }
+        }
+
         val newInterval = when (newMovementType) {
-            "STOPPED" -> INTERVAL_STOPPED
-            "WALKING" -> INTERVAL_WALKING
-            "VEHICLE" -> INTERVAL_VEHICLE
+            "STOPPED" -> INTERVAL_STOPPED   // 30 segundos - frequente para detectar paradas
+            "WALKING" -> INTERVAL_WALKING   // 15 segundos
+            "VEHICLE" -> INTERVAL_VEHICLE   // 5 segundos
             else -> INTERVAL_WALKING
         }
 
         // Só atualiza se mudou significativamente
         if (newMovementType != movementType || kotlin.math.abs(newInterval - currentInterval) > 5000) {
+            val previousType = movementType
             movementType = newMovementType
             currentInterval = newInterval
             updateLocationRequest()
-            Log.d("LocationService", "Movement: $movementType, Speed: ${speed}m/s, Interval: ${currentInterval/1000}s")
+
+            // Log mais detalhado para detectar paradas
+            Log.d("LocationService",
+                "Movement change: $previousType → $movementType | " +
+                        "Speed: ${String.format("%.2f", speed)}m/s | " +
+                        "Interval: ${currentInterval/1000}s | " +
+                        "Stopped confirmations: $consecutiveStoppedCount"
+            )
         }
     }
 
@@ -373,7 +401,7 @@ class LocationService : Service() {
                 val pendingCount = locationDao.getPendingLocationCount()
                 val totalCount = locationDao.getTotalLocationCount()
 
-                updateNotification("$movementType | Coletadas: $totalCount | Pendentes: $pendingCount | Acc: ${location.accuracy.toInt()}m")
+                updateNotification("$movementType | Coletadas: $totalCount | Pendentes: $pendingCount | Acc: ${location.accuracy.toInt()}m | ${String.format("%.1f", calculateSpeed(location))}m/s")
 
                 // Verificar se não estamos acumulando muitas localizações pendentes
                 if (pendingCount > MAX_PENDING_LOCATIONS) {
