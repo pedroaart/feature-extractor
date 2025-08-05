@@ -1,19 +1,23 @@
 package com.example.user_tracker
 
 import androidx.room.*
-import androidx.room.Entity
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.*
 
-@Entity(tableName = "locations")
+@Entity(
+    tableName = "locations",
+    indices = [
+        Index(value = ["sent"]),
+        Index(value = ["timestamp"])
+    ]
+)
 data class LocationEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
 
     val timestamp: String,
     val userId: String,
-    val deviceId: String,
     val accuracy: Float,
     val latitude: Double,
     val longitude: Double,
@@ -26,20 +30,23 @@ interface LocationDao {
     @Insert
     suspend fun insertLocation(location: LocationEntity): Long
 
-    @Query("SELECT * FROM locations WHERE sent = 0 ORDER BY timestamp ASC")
-    suspend fun getPendingLocations(): List<LocationEntity>
+    @Query("SELECT * FROM locations WHERE sent = 0 ORDER BY timestamp ASC LIMIT :limit")
+    suspend fun getPendingLocations(limit: Int = 1000): List<LocationEntity>
 
     @Query("UPDATE locations SET sent = 1 WHERE id IN (:locationIds)")
     suspend fun markLocationsAsSent(locationIds: List<Long>)
 
     @Query("DELETE FROM locations WHERE sent = 1 AND timestamp < :cutoffTime")
-    suspend fun deleteOldSentLocations(cutoffTime: String)
+    suspend fun deleteOldSentLocations(cutoffTime: String): Int
 
     @Query("SELECT COUNT(*) FROM locations WHERE sent = 0")
     suspend fun getPendingLocationCount(): Int
 
     @Query("SELECT COUNT(*) FROM locations")
     suspend fun getTotalLocationCount(): Int
+
+    @Query("DELETE FROM locations WHERE sent = 0 AND timestamp < :cutoffTime")
+    suspend fun deleteOldPendingLocations(cutoffTime: String): Int
 }
 
 @Database(
@@ -68,19 +75,15 @@ abstract class LocationDatabase : RoomDatabase() {
     }
 }
 
-// Extensões para converter para JSON
+// Extensão para converter para JSON no formato da API
 fun LocationEntity.toJson(): JSONObject {
-    val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
-
     return JSONObject().apply {
         put("timestamp", timestamp)
         put("metadata", JSONObject().apply {
             put("userId", userId)
-            put("deviceId", deviceId)
+            put("type", "COLLECTED_BY_TRACK")
         })
-        put("accuracy", accuracy)
+        put("accuracy", accuracy.toDouble())
         put("location", JSONObject().apply {
             put("type", "Point")
             put("coordinates", org.json.JSONArray().apply {
@@ -94,8 +97,7 @@ fun LocationEntity.toJson(): JSONObject {
 // Função auxiliar para criar LocationEntity a partir de Location
 fun createLocationEntity(
     location: android.location.Location,
-    userId: String,
-    deviceId: String = "android_device"
+    userId: String
 ): LocationEntity {
     val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.getDefault()).apply {
         timeZone = TimeZone.getTimeZone("UTC")
@@ -104,7 +106,6 @@ fun createLocationEntity(
     return LocationEntity(
         timestamp = isoFormat.format(Date()),
         userId = userId,
-        deviceId = deviceId,
         accuracy = location.accuracy,
         latitude = location.latitude,
         longitude = location.longitude
